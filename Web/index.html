@@ -10,7 +10,7 @@
   <meta name="description" content="免费的离线流水计算器。">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icons/icon-180.png">
-  <link rel="stylesheet" href="./styles.css?v=20261027-saved-colors">
+  <link rel="stylesheet" href="./styles.css?v=20261201-v12">
   <title>三星计算器</title>
 </head>
 <body>
@@ -26,7 +26,15 @@
           <svg class="history-calculator" viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="3" width="20" height="26" rx="3"/><path d="M10 8h12M11 15h2m5 0h2m-9 5h2m5 0h2m-9 5h2m5 0h2"/></svg>
         </button>
         <div>
-          <button id="samsungConvert" type="button" aria-label="单位换算"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="10" width="22" height="12" rx="2" transform="rotate(-42 16 16)"/><path d="m13 12 2 2m2-6 2 2m2 8 2 2m-15-2 2 2"/></svg></button>
+          <button id="samsungVoiceToggle" type="button" aria-label="语音输入">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="12" y="4" width="8" height="14" rx="4"/><path d="M8 15a8 8 0 0 0 16 0M16 23v5M12 28h8"/></svg>
+          </button>
+          <button id="samsungRuler" type="button" aria-label="国际标准尺子">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="10" y="3" width="12" height="26" rx="2"/><path d="M10 9h5M10 14h3.5M10 19h5M10 24h3.5"/></svg>
+          </button>
+          <button id="samsungConvert" type="button" aria-label="单位换算">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 11h19m-4-4 4 4-4 4M26 21H7m4-4-4 4 4 4"/></svg>
+          </button>
           <button id="samsungRoot" type="button" aria-label="计算平方根"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="5" width="22" height="22" rx="2"/><path d="m9 17 4 3 3-9 2 5h5"/></svg></button>
           <button id="samsungSettings" type="button" aria-label="设置"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M13 3h6l.8 3.2 2.2 1.3 3.2-1 3 5.2-2.4 2.2v2.4l2.4 2.2-3 5.2-3.2-1-2.2 1.3L19 29h-6l-.8-3.2-2.2-1.3-3.2 1-3-5.2 2.4-2.2v-2.4l-2.4-2.2 3-5.2 3.2 1 2.2-1.3z"/><circle cx="16" cy="16" r="4.1"/></svg></button>
         </div>
@@ -38,6 +46,21 @@
         <div id="entry" class="entry" aria-live="polite"><span id="entryText">0</span></div>
       </div>
       <div id="samsungPreview" class="samsung-preview" hidden></div>
+      <div id="voiceBar" class="voice-bar" hidden>
+        <div class="voice-bar-main">
+          <div class="voice-bar-head">
+            <span class="voice-wave" id="voiceWave" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span id="voiceModeLabel" class="voice-mode-label">连续连算中</span>
+            <span id="voiceCountBadge" class="voice-count-badge" hidden>已记 0 笔</span>
+          </div>
+          <div id="voiceTranscript" class="voice-transcript">请说出算式，如“89 加 6”</div>
+          <div id="voiceExprPreview" class="voice-expr-preview" hidden></div>
+        </div>
+        <div class="voice-bar-actions">
+          <button id="voiceCommitBtn" class="voice-action-btn secondary" type="button" hidden>记这笔</button>
+          <button id="voiceStopBtn" class="voice-action-btn primary" type="button">完成</button>
+        </div>
+      </div>
       <div id="samsungHistoryPanel" class="samsung-history-panel" hidden>
         <button id="samsungClearHistory" class="samsung-clear-history" type="button">清除历史记录</button>
         <div class="samsung-operator-rail">
@@ -133,10 +156,23 @@
         <label class="setting-row">量级（万） <input id="unitSetting" type="checkbox" role="switch"></label>
       </div>
       <div class="settings-group">
+        <button class="setting-row" data-setting="voiceInputKey">语音触发键 <span id="voiceInputKeyValue">长按 0 ›</span></button>
+        <button class="setting-row" data-setting="voiceInputMode">语音输入模式 <span id="voiceInputModeValue">连续连算 ›</span></button>
+        <button class="setting-row" data-setting="voicePauseMs">停顿自动计算 <span id="voicePauseMsValue">1.3 秒 ›</span></button>
+        <label class="setting-row">识别后自动计算 <input id="voiceAutoEvalSetting" type="checkbox" role="switch"></label>
+        <label class="setting-row">语音输入播报结果 <input id="voiceSpeakResultSetting" type="checkbox" role="switch"></label>
+        <label class="setting-row">顶部麦克风按钮 <input id="voiceToolbarMicSetting" type="checkbox" role="switch"></label>
+      </div>
+      <div class="settings-group">
+        <button class="setting-row" data-setting="historyTapAction">点击历史记录 <span id="historyTapActionValue">粘贴整个算式 ›</span></button>
+        <button class="setting-row" data-setting="historyPasteMode">粘贴填充方式 <span id="historyPasteModeValue">智能衔接 ›</span></button>
+        <label class="setting-row">点击时同时复制 <input id="historyTapAlsoCopySetting" type="checkbox" role="switch"></label>
+      </div>
+      <div class="settings-group">
         <button class="setting-row" data-setting="archive">存档 <span>›</span></button>
         <button class="setting-row" data-setting="trash">回收站 <span>›</span></button>
       </div>
-      <p class="settings-note">长按 C 可切换声音。记录只保存在这台设备上。</p>
+      <p id="settingsNote" class="settings-note">长按 C 可切换声音，长按 0 可开启语音输入。记录只保存在这台设备上。</p>
     </div>
   </section>
   <section id="converter" class="converter-page" role="dialog" aria-modal="true" aria-label="单位换算" hidden>
@@ -173,7 +209,42 @@
       <p>按键读数，按等号后用中文读出结果。普通话物理计算器声音来自本机内置录音。</p>
     </div>
   </section>
+  <section id="rulerPage" class="ruler-page" role="dialog" aria-modal="true" aria-label="国际标准尺子" hidden>
+    <canvas id="rulerCanvas" class="ruler-canvas"></canvas>
+    <div id="rulerZeroLine" class="ruler-zero-line" aria-hidden="true"><span>0 cm</span></div>
+    <div id="rulerRangeBand" class="ruler-range-band" hidden></div>
+    <div id="rulerCursorA" class="ruler-cursor" data-cursor="a">
+      <div class="ruler-cursor-line"></div>
+      <div class="ruler-cursor-handle" aria-label="拖动测量线"><span>↕</span></div>
+    </div>
+    <div id="rulerCursorB" class="ruler-cursor secondary" data-cursor="b" hidden>
+      <div class="ruler-cursor-line"></div>
+      <div class="ruler-cursor-handle" aria-label="拖动起点参考线"><span>↕</span></div>
+    </div>
+    <div class="ruler-hud">
+      <div class="ruler-hud-top">
+        <button id="rulerBack" class="ruler-pill-btn" type="button" aria-label="返回计算器">‹ 返回</button>
+        <span id="rulerSpecBadge" class="ruler-spec-badge">国际标准 1:1</span>
+      </div>
+      <div class="ruler-readout-card">
+        <div id="rulerCmValue" class="ruler-cm-value">5.00 cm</div>
+        <div id="rulerSubValue" class="ruler-sub-value">50.0 mm · 1.97 in</div>
+        <div class="ruler-quick-actions">
+          <button id="rulerCopyMm" type="button">复制 mm</button>
+          <button id="rulerCopyCm" type="button">复制 cm</button>
+          <button id="rulerInsertCalc" type="button" class="accent">带入计算</button>
+        </div>
+      </div>
+      <div class="ruler-controls">
+        <button id="rulerSideToggle" class="ruler-ctrl-btn" type="button">左刻度</button>
+        <button id="rulerModeToggle" class="ruler-ctrl-btn" type="button">单线测量</button>
+        <button id="rulerOriginToggle" class="ruler-ctrl-btn" type="button">避让顶部</button>
+        <button id="rulerCalibrateBtn" class="ruler-ctrl-btn" type="button">精准校准</button>
+      </div>
+      <p class="ruler-tip">拖动测量线对准物体边缘即可读数，默认按本机物理 PPI 1:1 国际标准绘制</p>
+    </div>
+  </section>
   <div id="toast" class="toast" role="status" hidden></div>
-  <script src="./bundle.js?v=20261027-saved-colors"></script>
+  <script src="./bundle.js?v=20261201-v12"></script>
 </body>
 </html>

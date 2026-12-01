@@ -197,12 +197,228 @@ function squareRoot(value, digits = 4) {
   return decimalString({ n: rounded, scale: places });
 }
 
+const CN_DIGITS = { '零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '俩': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+const CN_SMALL_UNITS = { '十': 10, '百': 100, '千': 1000 };
+const CN_BIG_UNITS = { '万': 10000, '亿': 100000000 };
+
+function parseChineseInteger(text) {
+  if (!text) return '';
+  if (/^[零〇一二两俩三四五六七八九]+$/.test(text)) {
+    return [...text].map(ch => String(CN_DIGITS[ch])).join('');
+  }
+  let total = 0;
+  let section = 0;
+  let number = 0;
+  let hasDigit = false;
+  let lastUnit = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch in CN_DIGITS) {
+      number = CN_DIGITS[ch];
+      hasDigit = true;
+      if (i === text.length - 1 && lastUnit >= 100 && number > 0 && text[i - 1] !== '零' && text[i - 1] !== '〇') {
+        section += number * (lastUnit / 10);
+        number = 0;
+        hasDigit = false;
+      }
+    } else if (ch in CN_SMALL_UNITS) {
+      const unit = CN_SMALL_UNITS[ch];
+      section += (hasDigit ? number : 1) * unit;
+      number = 0;
+      hasDigit = false;
+      lastUnit = unit;
+    } else if (ch in CN_BIG_UNITS) {
+      const unit = CN_BIG_UNITS[ch];
+      section += number;
+      if (section === 0 && !hasDigit) section = 1;
+      total += section * unit;
+      section = 0;
+      number = 0;
+      hasDigit = false;
+      lastUnit = unit;
+    }
+  }
+  total += section + number;
+  return String(total);
+}
+
+function replaceChineseNumbers(text) {
+  let out = String(text);
+  // Handle "百分之X" before general number conversion
+  out = out.replace(/百分之([零〇一二两俩三四五六七八九十百千万亿\d]+(?:点[零〇一二两俩三四五六七八九\d]+|\.\d+)?)/g, (_, num) => {
+    return `${replaceChineseNumbers(num)}%`;
+  });
+  // Handle mixed Arabic + Chinese big units like "1万2" or "3.5万"
+  out = out.replace(/(\d+(?:\.\d+)?)万([零〇一二两俩三四五六七八九\d])?(?![零〇一二两俩三四五六七八九十百千])/g, (_, whole, tail) => {
+    let val = Number(whole) * 10000;
+    if (tail) val += (tail in CN_DIGITS ? CN_DIGITS[tail] : Number(tail)) * 1000;
+    return String(val);
+  });
+  // Handle pure Chinese numbers with optional decimal part
+  out = out.replace(/[零〇一二两俩三四五六七八九十百千万亿]+(?:点[零〇一二两俩三四五六七八九]+)?/g, match => {
+    const [intPart, fracPart] = match.split('点');
+    const intStr = parseChineseInteger(intPart);
+    if (fracPart === undefined) return intStr;
+    const fracStr = [...fracPart].map(ch => (ch in CN_DIGITS ? String(CN_DIGITS[ch]) : ch)).join('');
+    return `${intStr}.${fracStr}`;
+  });
+  return out;
+}
+
+function normalizeSpokenMathChunk(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  // Full-width to half-width
+  text = text.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  text = text
+    .replace(/＋/g, '+')
+    .replace(/[－–—-]/g, '−')
+    .replace(/[（]/g, '(')
+    .replace(/[）]/g, ')')
+    .replace(/[．]/g, '.')
+    .replace(/[％]/g, '%');
+  // Strip conversational fillers
+  text = text.replace(/(?:帮我算一下|帮我算|算一下|计算一下|计算|请问|麻烦|嗯+|那个|就是|呃+)/g, ' ');
+  // Convert Chinese numbers
+  text = replaceChineseNumbers(text);
+  // Decimal point between digits
+  text = text.replace(/(\d)\s*点\s*(\d)/g, '$1.$2');
+  // Spoken parentheses and operators
+  text = text
+    .replace(/(?:左括号|开括号|括号开)/g, '(')
+    .replace(/(?:右括号|闭括号|括号闭|反括号)/g, ')')
+    .replace(/(?:加上|加)/g, '+')
+    .replace(/(?:减去|减)/g, '−')
+    .replace(/(?:乘以|乘上|乘于|乘|[xX*×])/g, '×')
+    .replace(/(?:除以|除于|除|[/÷])/g, '÷')
+    .replace(/(?:负的|负)/g, '−')
+    .replace(/(?:百分号|百分比)/g, '%');
+  // Remove remaining non-math characters while keeping spaces for boundary detection
+  text = text.replace(/[^0-9.+−×÷()%\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return text;
+}
+
+function finalizeExpressionCandidate(expr) {
+  let cleaned = String(expr || '').replace(/\s+/g, '');
+  cleaned = cleaned.replace(/^[+×÷%)]+/, '');
+  cleaned = cleaned.replace(/[+−×÷.(]+$/, '');
+  const openCount = [...cleaned].filter(ch => ch === '(').length;
+  const closeCount = [...cleaned].filter(ch => ch === ')').length;
+  if (openCount > closeCount) cleaned += ')'.repeat(openCount - closeCount);
+  return cleaned;
+}
+
+function parseSpokenMathSegment(rawText) {
+  const raw = String(rawText || '').trim();
+  if (!raw) return { expression: '', wantsEvaluate: false, hasOperator: false, valid: false, raw };
+  const evalPattern = /(?:等于多少|等于几|是多少|得多少|等于|结果是?|算出来)[？?呢啊吧嘛呀\s]*$/;
+  const wantsEvaluate = evalPattern.test(raw);
+  const stripped = raw.replace(evalPattern, '').trim();
+  const normalized = normalizeSpokenMathChunk(stripped);
+  const expression = finalizeExpressionCandidate(normalized);
+  const hasOperator = /[+−×÷%]/.test(expression) && !/^−\d+(?:\.\d+)?$/.test(expression);
+  let valid = false;
+  if (expression) {
+    try {
+      evaluateExpression(expression, 4);
+      valid = true;
+    } catch {
+      valid = false;
+    }
+  }
+  return { expression, wantsEvaluate, hasOperator, valid, raw };
+}
+
+function splitImplicitExpressions(normalizedChunk) {
+  if (!normalizedChunk) return [];
+  // Glue spaces around operators and parentheses so "68 + 3 38 ÷ 2" becomes "68+3 38÷2"
+  const compactOps = normalizedChunk
+    .replace(/\s*([+−×÷()])\s*/g, '$1')
+    .replace(/\s*%\s*/g, '%')
+    .replace(/\s*\.\s*/g, '.')
+    .trim();
+  if (!compactOps) return [];
+  const parts = compactOps.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts;
+  // Merge parts that do not form separate expressions, split when a space separates
+  // a completed operator expression from a new expression starting with a number/negative
+  const results = [];
+  let current = parts[0];
+  for (let i = 1; i < parts.length; i += 1) {
+    const next = parts[i];
+    const currentHasOp = /[+−×÷%]/.test(current) && /[\d)%]$/.test(current);
+    const nextStartsExpr = /^(?:−|\()?\d/.test(next) && /[+−×÷%]/.test(next);
+    if (currentHasOp && nextStartsExpr) {
+      results.push(current);
+      current = next;
+    } else if (currentHasOp && /^(?:−|\()?\d/.test(next) && i + 1 < parts.length && /^[+−×÷]/.test(parts[i + 1])) {
+      results.push(current);
+      current = next;
+    } else {
+      current += next;
+    }
+  }
+  if (current) results.push(current);
+  return results;
+}
+
+function splitSpokenMathStream(rawText) {
+  const source = String(rawText || '').trim();
+  if (!source) return { completed: [], pending: null };
+  // Split by explicit separators and evaluation keywords while keeping delimiter info
+  const tokenRegex = /(等于多少|等于几|是多少|得多少|等于|然后|下一个|下一题|下一条|还有|再算|再加一组|[，,。；;！？!?\n]+)/g;
+  const pieces = [];
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRegex.exec(source)) !== null) {
+    const before = source.slice(lastIndex, match.index).trim();
+    const sep = match[1];
+    if (before) pieces.push({ text: before, closed: true, sep });
+    lastIndex = tokenRegex.lastIndex;
+  }
+  const tail = source.slice(lastIndex).trim();
+  if (tail) pieces.push({ text: tail, closed: false, sep: '' });
+
+  const completed = [];
+  let pending = null;
+
+  for (let idx = 0; idx < pieces.length; idx += 1) {
+    const piece = pieces[idx];
+    const isLast = idx === pieces.length - 1;
+    const normalized = normalizeSpokenMathChunk(piece.text);
+    const subExprs = splitImplicitExpressions(normalized);
+    for (let s = 0; s < subExprs.length; s += 1) {
+      const exprText = subExprs[s];
+      const isLastSub = isLast && s === subExprs.length - 1;
+      const parsed = parseSpokenMathSegment(exprText);
+      if (!parsed.expression) continue;
+      const shouldCommit = !isLastSub || piece.closed;
+      if (shouldCommit) {
+        if (parsed.valid && parsed.hasOperator) {
+          completed.push({ expression: parsed.expression, raw: piece.text });
+        }
+      } else {
+        pending = { ...parsed, raw: piece.text };
+      }
+    }
+  }
+
+  return { completed, pending };
+}
+
 
 const STORAGE_KEY = 'liushui-calculator-v1';
 const $ = id => document.getElementById(id);
 const defaults = {
   rows: [], archives: [], trash: [], customColors: [],
-  settings: { sound: false, voice: 'mandarin', haptic: false, grouping: false, date: false, unit: false, theme: 'samsung', keyboard: 'classic', fontSize: 'normal', precision: 4, samsungPrecision: 10 }
+  settings: {
+    sound: false, voice: 'mandarin', haptic: false, grouping: false, date: false, unit: false,
+    theme: 'samsung', keyboard: 'classic', fontSize: 'normal', precision: 4, samsungPrecision: 10,
+    voiceInputKey: '0', voiceInputMode: 'continuous', voiceAutoEval: true, voiceSpeakResult: true,
+    voicePauseMs: 1300, voiceToolbarMic: true,
+    historyTapAction: 'paste-formula', historyPasteMode: 'smart', historyTapAlsoCopy: true,
+    rulerCalibration: 1, rulerSide: 'left', rulerDual: false, rulerTopEdge: false
+  }
 };
 
 function readState() {
@@ -249,6 +465,19 @@ let renderedRowCount = -1;
 let renderedTheme = '';
 let renderedHistoryMode = false;
 let pendingFocusRowId = null;
+const voiceState = {
+  active: false,
+  starting: false,
+  mode: 'continuous',
+  holdTriggered: false,
+  count: 0,
+  sessionId: 0,
+  committedInSession: 0,
+  lastPending: null,
+  lastTranscript: '',
+  silenceTimer: null,
+  webRecognition: null
+};
 const appearance = window.matchMedia?.('(prefers-color-scheme: dark)');
 const themePresets = {
   samsung: { name: '三星经典（跟随系统）', accent: '#21ba72', deep: '#078c5b', dark: '#138d7b', soft: '#e5f7ec', canvas: '#f6f6f6' },
@@ -405,8 +634,12 @@ function renderRows() {
     }
     let longTimer;
     let longOpened = false;
-    item.addEventListener('pointerdown', () => {
+    let downX = 0;
+    let downY = 0;
+    item.addEventListener('pointerdown', event => {
       longOpened = false;
+      downX = event.clientX;
+      downY = event.clientY;
       longTimer = setTimeout(() => {
         longOpened = true;
         window.getSelection?.()?.removeAllRanges?.();
@@ -415,19 +648,21 @@ function renderRows() {
         openRowActions(row.id);
       }, 450);
     });
-    for (const eventName of ['pointerup', 'pointercancel', 'pointerleave']) item.addEventListener(eventName, () => clearTimeout(longTimer));
+    item.addEventListener('pointermove', event => {
+      if (longTimer && (Math.abs(event.clientX - downX) > 10 || Math.abs(event.clientY - downY) > 10)) {
+        clearTimeout(longTimer);
+        longTimer = null;
+      }
+    });
+    for (const eventName of ['pointerup', 'pointercancel', 'pointerleave']) item.addEventListener(eventName, () => { clearTimeout(longTimer); longTimer = null; });
     item.addEventListener('click', () => {
       if (longOpened) return;
-      if (isSamsungTheme() && samsungHistory && row.result !== undefined) {
-        setSamsungExpression(row.result);
-        samsungCompleted = false;
-        samsungHistory = false;
-        selectedId = null;
-        persist(); render();
-      } else if (isSamsungTheme()) {
-        selectedId = row.id;
-        renderRows();
-        openRowActions(row.id);
+      if (isSamsungTheme()) {
+        if (row.type === 'note') {
+          showNoteDetails(row.id);
+        } else {
+          handleHistoryRowTap(row, group);
+        }
       } else {
         selectedId = row.id;
         renderRows();
@@ -601,6 +836,7 @@ function render() {
   $('soundPage').classList.toggle('samsung-sound-page', samsung);
   $('soundPage').classList.toggle('samsung-dark-sound-page', samsungDark);
   $('converter').classList.toggle('samsung-dark-converter', samsungDark);
+  $('rulerPage').classList.toggle('samsung-dark-ruler', samsungDark);
   document.body.classList.toggle('samsung-dark-body', samsungDark);
   document.documentElement.style.setProperty('--font-multiplier', { small: .85, normal: 1, large: 1.18 }[state.settings.fontSize] || 1);
   $('keyboard').classList.toggle('compact', state.settings.keyboard === 'compact');
@@ -610,12 +846,116 @@ function render() {
   $('groupingSetting').checked = !!state.settings.grouping;
   $('dateSetting').checked = !!state.settings.date;
   $('unitSetting').checked = !!state.settings.unit;
+  $('voiceAutoEvalSetting').checked = state.settings.voiceAutoEval !== false;
+  $('voiceSpeakResultSetting').checked = state.settings.voiceSpeakResult !== false;
+  $('voiceToolbarMicSetting').checked = state.settings.voiceToolbarMic !== false;
+  $('historyTapAlsoCopySetting').checked = state.settings.historyTapAlsoCopy !== false;
+  $('samsungVoiceToggle').hidden = state.settings.voiceToolbarMic === false;
+  $('samsungVoiceToggle').classList.toggle('active', voiceState.active);
   $('themeValue').textContent = `${preset.name} ›`;
   $('voiceValue').textContent = { none: '无', default: '默认语音', mandarin: '普通话物理计算器', male: '普通话男声', female: '普通话女声', click: '点击声' }[state.settings.voice] + ' ›';
   $('keyboardValue').textContent = state.settings.keyboard === 'compact' ? '紧凑 ›' : '经典 ›';
   $('fontSizeValue').textContent = { small: '小', normal: '标准', large: '大' }[state.settings.fontSize] + ' ›';
   $('precisionValue').textContent = `${advancedTheme() ? samsungDigits() : state.settings.precision} 位 ›`;
+  const keyLabels = { '0': '长按 0', '()': '长按 ()', '%': '长按 %', '.': '长按小数点', back: '长按退格', none: '关闭' };
+  const modeLabels = { continuous: '连续连算', hold: '按住说话', single: '单次识别' };
+  const pauseLabels = { 900: '0.9 秒（快）', 1300: '1.3 秒（标准）', 2000: '2.0 秒（慢）' };
+  const tapActionLabels = { 'paste-formula': '粘贴整个算式', 'paste-result': '粘贴计算结果', 'copy-formula': '仅复制算式', 'open-menu': '弹出操作菜单' };
+  const pasteModeLabels = { smart: '智能衔接', replace: '替换输入框', append: '追加到光标处' };
+  $('voiceInputKeyValue').textContent = `${keyLabels[state.settings.voiceInputKey] || '长按 0'} ›`;
+  $('voiceInputModeValue').textContent = `${modeLabels[state.settings.voiceInputMode] || '连续连算'} ›`;
+  $('voicePauseMsValue').textContent = `${pauseLabels[state.settings.voicePauseMs] || `${(state.settings.voicePauseMs / 1000).toFixed(1)} 秒`} ›`;
+  $('historyTapActionValue').textContent = `${tapActionLabels[state.settings.historyTapAction] || '粘贴整个算式'} ›`;
+  $('historyPasteModeValue').textContent = `${pasteModeLabels[state.settings.historyPasteMode] || '智能衔接'} ›`;
+  const triggerHint = state.settings.voiceInputKey && state.settings.voiceInputKey !== 'none'
+    ? `，${keyLabels[state.settings.voiceInputKey] || `长按 ${state.settings.voiceInputKey}`}可开启语音输入`
+    : '';
+  $('settingsNote').textContent = `长按 C 可切换声音${triggerHint}。记录只保存在这台设备上。`;
+  document.querySelectorAll('#samsungKeyboard [data-samsung-key]').forEach(button => {
+    const isTrigger = state.settings.voiceInputKey !== 'none' && button.dataset.samsungKey === state.settings.voiceInputKey;
+    button.classList.toggle('voice-trigger-key', isTrigger);
+    button.classList.toggle('is-listening', isTrigger && voiceState.active);
+  });
   document.querySelectorAll('[data-voice]').forEach(button => { button.querySelector('span').textContent = button.dataset.voice === state.settings.voice ? '✓' : ''; });
+}
+
+function copyTextSilently(text) {
+  if (!text) return;
+  if (window.webkit?.messageHandlers?.copyText) {
+    window.webkit.messageHandlers.copyText.postMessage(text);
+    return;
+  }
+  navigator.clipboard?.writeText?.(text).catch(() => {});
+}
+
+function extractPasteableFormula(row) {
+  const expr = String(row.expression || '').trim();
+  if (row.type === 'calc' && expr && /^[0-9.+−×÷()%−\-\s]+$/.test(expr)) {
+    return expr.replace(/\s+/g, '').replace(/-/g, '−');
+  }
+  return String(row.result ?? '').replace(/^-/, '−');
+}
+
+function pasteIntoSamsungInput(rawText, isFormula) {
+  const normalized = String(rawText ?? '').replace(/^-/, '−');
+  if (!normalized) return;
+  const wasInHistory = samsungHistory;
+  samsungHistory = false;
+  selectedId = null;
+  clampSamsungCursor();
+  const mode = state.settings.historyPasteMode || 'smart';
+  const shouldReplace = mode === 'replace' || (mode === 'smart' && (samsungCompleted || !samsungExpression));
+  if (shouldReplace) {
+    setSamsungExpression(normalized);
+  } else {
+    const before = samsungExpression.slice(0, samsungCursor);
+    const after = samsungExpression.slice(samsungCursor);
+    let chunk = normalized;
+    const hasInnerOp = isFormula && /[+−×÷]/.test(chunk.slice(1));
+    if (hasInnerOp && before && /[×÷]$/.test(before)) {
+      chunk = `(${chunk})`;
+    } else if (chunk.startsWith('−') && before && !/[($]/.test(before.slice(-1))) {
+      chunk = `(${chunk})`;
+    }
+    if (/[)%]$/.test(before) && !chunk.startsWith('×')) {
+      chunk = `×${chunk}`;
+    }
+    const next = before + chunk + after;
+    setSamsungExpression(next, before.length + chunk.length);
+  }
+  samsungCompleted = false;
+  persist();
+  if (wasInHistory) render();
+  else { renderRows(); renderEntry(); }
+}
+
+function handleHistoryRowTap(row, group) {
+  const action = state.settings.historyTapAction || 'paste-formula';
+  if (action === 'open-menu') {
+    selectedId = row.id;
+    renderRows();
+    openRowActions(row.id);
+    return;
+  }
+  feedback();
+  if (action === 'copy-formula') {
+    const full = rowText(group);
+    copyText(full);
+    return;
+  }
+  const alsoCopy = state.settings.historyTapAlsoCopy !== false;
+  if (action === 'paste-result' && row.result !== undefined) {
+    pasteIntoSamsungInput(row.result, false);
+    if (alsoCopy) copyTextSilently(String(row.result));
+    toast(alsoCopy ? `已粘贴并复制 ${formatNumber(String(row.result), state.settings.grouping)}` : `已粘贴 ${formatNumber(String(row.result), state.settings.grouping)}`);
+    return;
+  }
+  // Default: paste entire formula into input (and copy if enabled)
+  const formula = extractPasteableFormula(row);
+  if (!formula) return;
+  pasteIntoSamsungInput(formula, true);
+  if (alsoCopy) copyTextSilently(formula);
+  toast(alsoCopy ? `已粘贴并复制算式 ${samsungExpressionText(formula)}` : `已粘贴算式 ${samsungExpressionText(formula)}`);
 }
 
 function toast(message) {
@@ -1439,10 +1779,44 @@ function settingOptions(kind) {
     theme: Object.entries(themePresets).map(([value, preset]) => [preset.name, value]),
     keyboard: [['经典键盘', 'classic'], ['紧凑键盘', 'compact']],
     fontSize: [['小', 'small'], ['标准', 'normal'], ['大', 'large']],
-    precision: [['0 位', 0], ['2 位', 2], ['4 位', 4], ['6 位', 6], ['8 位', 8], ['10 位', 10], ['12 位', 12]]
+    precision: [['0 位', 0], ['2 位', 2], ['4 位', 4], ['6 位', 6], ['8 位', 8], ['10 位', 10], ['12 位', 12]],
+    voiceInputKey: [
+      ['长按 0（推荐）', '0'],
+      ['长按 () 括号键', '()'],
+      ['长按 % 百分号', '%'],
+      ['长按 . 小数点', '.'],
+      ['长按 ⌫ 退格键', 'back'],
+      ['关闭长按键盘触发', 'none']
+    ],
+    voiceInputMode: [
+      ['连续连算（说完停顿自动算并继续听）', 'continuous'],
+      ['按住说话（松手后立即计算一次）', 'hold'],
+      ['单次识别（说完一句自动停止）', 'single']
+    ],
+    voicePauseMs: [
+      ['0.9 秒（语速较快）', 900],
+      ['1.3 秒（标准推荐）', 1300],
+      ['2.0 秒（语速较慢）', 2000]
+    ],
+    historyTapAction: [
+      ['粘贴整个算式（默认）', 'paste-formula'],
+      ['粘贴计算结果', 'paste-result'],
+      ['仅复制算式到剪贴板', 'copy-formula'],
+      ['弹出操作菜单', 'open-menu']
+    ],
+    historyPasteMode: [
+      ['智能衔接（空/算完替换，输入中追加）', 'smart'],
+      ['始终替换整个输入框', 'replace'],
+      ['始终追加到光标位置', 'append']
+    ]
   }[kind];
   if (!options) return;
-  showSheet('选择' + ({ theme: '主题', keyboard: '键盘', fontSize: '字体大小', precision: '小数位数' }[kind]), options.map(([label, value]) => ({ label, run: () => { const name = kind === 'precision' && advancedTheme() ? 'samsungPrecision' : kind; state.settings[name] = value; if (kind === 'theme') { collapsed = false; samsungHistory = false; } persist(); render(); } })));
+  const titles = {
+    theme: '主题', keyboard: '键盘', fontSize: '字体大小', precision: '小数位数',
+    voiceInputKey: '语音触发键', voiceInputMode: '语音输入模式', voicePauseMs: '停顿自动计算时长',
+    historyTapAction: '点击历史记录行为', historyPasteMode: '粘贴填充方式'
+  };
+  showSheet('选择' + titles[kind], options.map(([label, value]) => ({ label, run: () => { const name = kind === 'precision' && advancedTheme() ? 'samsungPrecision' : kind; state.settings[name] = value; if (kind === 'theme') { collapsed = false; samsungHistory = false; } persist(); render(); } })));
 }
 
 function toggleSpeaker() {
@@ -1464,15 +1838,361 @@ function showEmberMore() {
   ]);
 }
 
+function renderVoiceBar() {
+  const bar = $('voiceBar');
+  const active = voiceState.active || voiceState.starting;
+  bar.hidden = !active;
+  $('samsungVoiceToggle').classList.toggle('active', active);
+  document.querySelectorAll('#samsungKeyboard [data-samsung-key]').forEach(button => {
+    const isTrigger = state.settings.voiceInputKey !== 'none' && button.dataset.samsungKey === state.settings.voiceInputKey;
+    button.classList.toggle('is-listening', isTrigger && active);
+  });
+  if (!active) return;
+  const modeText = voiceState.starting
+    ? '正在启动麦克风…'
+    : voiceState.mode === 'continuous'
+      ? '连续连算中'
+      : voiceState.mode === 'hold'
+        ? '按住说话 · 松手计算'
+        : '语音输入中';
+  $('voiceModeLabel').textContent = modeText;
+  const badge = $('voiceCountBadge');
+  badge.hidden = voiceState.count <= 0;
+  badge.textContent = `已记 ${voiceState.count} 笔`;
+  $('voiceTranscript').textContent = voiceState.lastTranscript || (voiceState.mode === 'continuous'
+    ? '直接说算式，如“89 加 6”，停顿自动记入并继续听下一组'
+    : '请说出算式，如“324 加 457 等于多少”');
+  const preview = $('voiceExprPreview');
+  const pending = voiceState.lastPending;
+  if (pending?.expression) {
+    let calcPreview = '';
+    if (pending.valid && pending.hasOperator) {
+      try { calcPreview = ` = ${formattedResult(evaluateExpression(pending.expression, samsungDigits()))}`; } catch { /* ignore */ }
+    }
+    preview.textContent = `${samsungExpressionText(pending.expression)}${calcPreview}`;
+    preview.hidden = false;
+  } else {
+    preview.hidden = true;
+  }
+  const commitBtn = $('voiceCommitBtn');
+  commitBtn.hidden = !(voiceState.mode === 'continuous' && pending?.valid && pending?.hasOperator);
+  $('voiceStopBtn').textContent = voiceState.mode === 'continuous' ? '完成' : '停止';
+}
+
+function updateVoiceWave(level) {
+  const wave = $('voiceWave');
+  if (!wave) return;
+  wave.classList.remove('idle');
+  const bars = wave.querySelectorAll('i');
+  const clamped = Math.max(0.08, Math.min(1, Number(level) || 0));
+  const heights = [
+    4 + Math.round(clamped * 9),
+    5 + Math.round(clamped * 11),
+    4 + Math.round(clamped * 8)
+  ];
+  bars.forEach((bar, i) => { bar.style.height = `${heights[i]}px`; });
+}
+
+function clearVoiceSilenceTimer() {
+  if (voiceState.silenceTimer) {
+    clearTimeout(voiceState.silenceTimer);
+    voiceState.silenceTimer = null;
+  }
+}
+
+function commitVoiceExpression(expression, { keepListening = true, silentReset = false } = {}) {
+  if (!expression) return false;
+  const autoEval = state.settings.voiceAutoEval !== false;
+  if (!autoEval) {
+    setSamsungExpression(expression);
+    samsungCompleted = false;
+    persistSoon();
+    renderEntry();
+    return true;
+  }
+  try {
+    const result = evaluateExpression(expression, samsungDigits());
+    state.rows.push({ id: freshId(), type: 'calc', expression, result, at: Date.now() });
+    voiceState.count += 1;
+    selectedId = null;
+    if (keepListening && voiceState.mode === 'continuous') {
+      setSamsungExpression('', 0);
+      samsungCompleted = false;
+    } else {
+      setSamsungExpression(result);
+      samsungCompleted = true;
+    }
+    if (window.webkit?.messageHandlers?.haptic) {
+      window.webkit.messageHandlers.haptic.postMessage('light');
+    } else {
+      navigator.vibrate?.(12);
+    }
+    // Speak result aloud using user's selected calculator voice model (native echo gate prevents feedback loop)
+    if (state.settings.voiceSpeakResult !== false) speakResult(result);
+    persist();
+    render();
+    if (silentReset && window.webkit?.messageHandlers?.voiceResetSegment) {
+      window.webkit.messageHandlers.voiceResetSegment.postMessage('reset');
+    }
+    return true;
+  } catch (error) {
+    toast(error.message || '算式无法计算');
+    return false;
+  }
+}
+
+function scheduleVoiceSilenceCommit() {
+  clearVoiceSilenceTimer();
+  if (!voiceState.active || voiceState.mode === 'hold') return;
+  const pauseMs = Math.max(600, Number(state.settings.voicePauseMs) || 1300);
+  voiceState.silenceTimer = setTimeout(() => {
+    voiceState.silenceTimer = null;
+    const pending = voiceState.lastPending;
+    if (!voiceState.active || !pending) return;
+    if (pending.valid && pending.hasOperator) {
+      const expr = pending.expression;
+      voiceState.lastPending = null;
+      voiceState.lastTranscript = '';
+      if (voiceState.mode === 'continuous') {
+        voiceState.committedInSession = 0;
+        commitVoiceExpression(expr, { keepListening: true, silentReset: true });
+        renderVoiceBar();
+      } else {
+        commitVoiceExpression(expr, { keepListening: false, silentReset: false });
+        stopVoiceInput(false);
+      }
+    } else if (pending.valid && pending.expression) {
+      // Single number without operator: keep it in entry so user can continue speaking or edit
+      setSamsungExpression(pending.expression);
+      samsungCompleted = false;
+      renderEntry();
+      if (voiceState.mode === 'single') stopVoiceInput(false);
+    }
+  }, pauseMs);
+}
+
+function handleVoiceTranscript(text, isFinal, sessionId) {
+  if (!voiceState.active) return;
+  if (sessionId && sessionId !== voiceState.sessionId) {
+    voiceState.sessionId = sessionId;
+    voiceState.committedInSession = 0;
+  }
+  const cleanText = String(text || '').trim();
+  voiceState.lastTranscript = cleanText;
+  if (!cleanText) {
+    voiceState.lastPending = null;
+    renderVoiceBar();
+    return;
+  }
+  const { completed, pending } = splitSpokenMathStream(cleanText);
+  if (completed.length > voiceState.committedInSession) {
+    const newlyCompleted = completed.slice(voiceState.committedInSession);
+    voiceState.committedInSession = completed.length;
+    for (const item of newlyCompleted) {
+      commitVoiceExpression(item.expression, {
+        keepListening: voiceState.mode === 'continuous',
+        silentReset: false
+      });
+    }
+    if (voiceState.mode === 'continuous' && !pending && window.webkit?.messageHandlers?.voiceResetSegment) {
+      voiceState.committedInSession = 0;
+      voiceState.lastTranscript = '';
+      window.webkit.messageHandlers.voiceResetSegment.postMessage('reset');
+    } else if (voiceState.mode !== 'continuous' && !pending) {
+      voiceState.lastPending = null;
+      stopVoiceInput(false);
+      return;
+    }
+  }
+  voiceState.lastPending = pending;
+  if (pending?.expression) {
+    setSamsungExpression(pending.expression);
+    samsungCompleted = false;
+    renderEntry();
+  }
+  renderVoiceBar();
+  if (isFinal) {
+    clearVoiceSilenceTimer();
+    if (pending?.valid && pending?.hasOperator) {
+      const expr = pending.expression;
+      voiceState.lastPending = null;
+      commitVoiceExpression(expr, {
+        keepListening: voiceState.mode === 'continuous',
+        silentReset: false
+      });
+    }
+    voiceState.committedInSession = 0;
+    voiceState.lastTranscript = '';
+    renderVoiceBar();
+  } else {
+    scheduleVoiceSilenceCommit();
+  }
+}
+
+function startVoiceInput(modeOverride = null) {
+  if (voiceState.active || voiceState.starting) return;
+  const mode = modeOverride || state.settings.voiceInputMode || 'continuous';
+  if (samsungHistory) {
+    samsungHistory = false;
+    render();
+  }
+  clearVoiceSilenceTimer();
+  voiceState.starting = true;
+  voiceState.active = false;
+  voiceState.mode = mode;
+  voiceState.count = 0;
+  voiceState.committedInSession = 0;
+  voiceState.lastPending = null;
+  voiceState.lastTranscript = '';
+  $('voiceWave')?.classList.add('idle');
+  renderVoiceBar();
+  if (window.webkit?.messageHandlers?.haptic) {
+    window.webkit.messageHandlers.haptic.postMessage('medium');
+  } else {
+    navigator.vibrate?.(18);
+  }
+
+  if (window.webkit?.messageHandlers?.voiceStart) {
+    window.webkit.messageHandlers.voiceStart.postMessage({ mode });
+    return;
+  }
+
+  // Fallback for browser testing via Web Speech API
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    voiceState.starting = false;
+    renderVoiceBar();
+    toast('请在 iPhone App 中使用原生语音输入');
+    return;
+  }
+  try {
+    const rec = new SpeechRec();
+    rec.lang = 'zh-CN';
+    rec.interimResults = true;
+    rec.continuous = mode === 'continuous';
+    voiceState.webRecognition = rec;
+    rec.onstart = () => {
+      voiceState.starting = false;
+      voiceState.active = true;
+      voiceState.sessionId += 1;
+      voiceState.committedInSession = 0;
+      renderVoiceBar();
+    };
+    rec.onresult = event => {
+      let full = '';
+      let anyFinal = false;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        full += event.results[i][0]?.transcript || '';
+        if (event.results[i].isFinal) anyFinal = true;
+      }
+      handleVoiceTranscript(full, anyFinal && mode !== 'continuous', voiceState.sessionId);
+    };
+    rec.onerror = () => {
+      toast('语音识别未成功，请重试');
+      stopVoiceInput(false);
+    };
+    rec.onend = () => {
+      if (voiceState.active && voiceState.mode === 'continuous') {
+        try { rec.start(); } catch { stopVoiceInput(false); }
+      } else if (voiceState.active) {
+        stopVoiceInput(true);
+      }
+    };
+    rec.start();
+  } catch {
+    voiceState.starting = false;
+    renderVoiceBar();
+    toast('无法启动语音识别');
+  }
+}
+
+function stopVoiceInput(commitPending = true) {
+  clearVoiceSilenceTimer();
+  const pending = voiceState.lastPending;
+  const wasActive = voiceState.active || voiceState.starting;
+  const count = voiceState.count;
+  voiceState.active = false;
+  voiceState.starting = false;
+  voiceState.holdTriggered = false;
+  voiceState.lastPending = null;
+  voiceState.lastTranscript = '';
+  voiceState.committedInSession = 0;
+
+  if (window.webkit?.messageHandlers?.voiceStop) {
+    window.webkit.messageHandlers.voiceStop.postMessage('stop');
+  }
+  if (voiceState.webRecognition) {
+    try { voiceState.webRecognition.onend = null; voiceState.webRecognition.stop(); } catch { /* ignore */ }
+    voiceState.webRecognition = null;
+  }
+  if (commitPending && pending?.valid && pending?.hasOperator) {
+    commitVoiceExpression(pending.expression, { keepListening: false, silentReset: false });
+  } else if (wasActive && count > 0) {
+    toast(`语音连算完成，共记录 ${count} 笔`);
+  }
+  renderVoiceBar();
+}
+
+window.__onNativeVoiceEvent = function onNativeVoiceEvent(event) {
+  if (!event || typeof event !== 'object') return;
+  if (event.type === 'state') {
+    if (event.state === 'starting') {
+      voiceState.starting = true;
+      renderVoiceBar();
+    } else if (event.state === 'listening') {
+      voiceState.starting = false;
+      voiceState.active = true;
+      voiceState.sessionId = Number(event.sessionId) || (voiceState.sessionId + 1);
+      voiceState.committedInSession = 0;
+      renderVoiceBar();
+    } else if (event.state === 'stopped') {
+      clearVoiceSilenceTimer();
+      const pending = voiceState.lastPending;
+      const shouldCommit = voiceState.active && pending?.valid && pending?.hasOperator;
+      const count = voiceState.count;
+      const wasActive = voiceState.active;
+      voiceState.active = false;
+      voiceState.starting = false;
+      voiceState.holdTriggered = false;
+      voiceState.lastPending = null;
+      voiceState.lastTranscript = '';
+      if (shouldCommit) {
+        commitVoiceExpression(pending.expression, { keepListening: false, silentReset: false });
+      } else if (wasActive && count > 0) {
+        toast(`语音连算完成，共记录 ${count} 笔`);
+      }
+      renderVoiceBar();
+    }
+  } else if (event.type === 'restarted') {
+    voiceState.sessionId = Number(event.sessionId) || (voiceState.sessionId + 1);
+    voiceState.committedInSession = 0;
+    voiceState.lastPending = null;
+    voiceState.lastTranscript = '';
+    renderVoiceBar();
+  } else if (event.type === 'partial') {
+    handleVoiceTranscript(event.text, false, Number(event.sessionId) || voiceState.sessionId);
+  } else if (event.type === 'final') {
+    handleVoiceTranscript(event.text, true, Number(event.sessionId) || voiceState.sessionId);
+  } else if (event.type === 'level') {
+    updateVoiceWave(event.value);
+  } else if (event.type === 'error') {
+    toast(event.message || '语音识别出错');
+  }
+};
+
 $('keyboard').addEventListener('click', event => { const key = event.target.closest('[data-key]')?.dataset.key; if (key) pressKey(key); });
 let clearLongTimer;
 let ignoreClearClickUntil = 0;
+let voiceLongTimer;
+let ignoreVoiceKeyClickUntil = 0;
+let ignoredVoiceKeyName = '';
 const samsungKeyboard = $('samsungKeyboard');
 samsungKeyboard.addEventListener('pointerdown', event => {
   const button = event.target.closest('[data-samsung-key]');
   if (!button) return;
+  const key = button.dataset.samsungKey;
   button.classList.add('is-pressed');
-  if (button.dataset.samsungKey === 'C') {
+  if (key === 'C') {
     clearTimeout(clearLongTimer);
     clearLongTimer = setTimeout(() => {
       ignoreClearClickUntil = Date.now() + 700;
@@ -1480,9 +2200,28 @@ samsungKeyboard.addEventListener('pointerdown', event => {
       button.classList.add('long-pressed');
     }, 520);
   }
+  if (state.settings.voiceInputKey !== 'none' && key === state.settings.voiceInputKey) {
+    clearTimeout(voiceLongTimer);
+    voiceLongTimer = setTimeout(() => {
+      ignoreVoiceKeyClickUntil = Date.now() + 800;
+      ignoredVoiceKeyName = key;
+      button.classList.add('long-pressed');
+      if (voiceState.active || voiceState.starting) {
+        stopVoiceInput(true);
+      } else {
+        voiceState.holdTriggered = state.settings.voiceInputMode === 'hold';
+        startVoiceInput(state.settings.voiceInputMode);
+      }
+    }, 420);
+  }
 });
 for (const name of ['pointerup', 'pointercancel', 'pointerleave']) samsungKeyboard.addEventListener(name, event => {
   clearTimeout(clearLongTimer);
+  clearTimeout(voiceLongTimer);
+  if (voiceState.holdTriggered && (name === 'pointerup' || name === 'pointercancel')) {
+    voiceState.holdTriggered = false;
+    setTimeout(() => stopVoiceInput(true), 220);
+  }
   const button = event.target.closest('[data-samsung-key]');
   if (button) setTimeout(() => button.classList.remove('is-pressed', 'long-pressed'), 45);
 });
@@ -1490,6 +2229,7 @@ samsungKeyboard.addEventListener('click', event => {
   const key = event.target.closest('[data-samsung-key]')?.dataset.samsungKey;
   if (!key) return;
   if (key === 'C' && Date.now() < ignoreClearClickUntil) { ignoreClearClickUntil = 0; return; }
+  if (key === ignoredVoiceKeyName && Date.now() < ignoreVoiceKeyClickUntil) { ignoreVoiceKeyClickUntil = 0; ignoredVoiceKeyName = ''; return; }
   pressSamsungKey(key);
 });
 for (const keyboard of [$('keyboard'), samsungKeyboard, $('samsungHistoryPanel'), $('emberKeyboard'), $('converterKeyboard')]) {
@@ -1520,7 +2260,328 @@ $('converterTo').addEventListener('change', event => { converterState.to = event
 $('converterSwap').addEventListener('click', () => { [converterState.from, converterState.to] = [converterState.to, converterState.from]; renderConverter(); });
 $('converterOutput').addEventListener('click', () => { if (converterState.rawResult) copyText(converterState.rawResult); });
 $('converterKeyboard').addEventListener('click', event => { const key = event.target.closest('[data-converter-key]')?.dataset.converterKey; if (key) pressConverterKey(key); });
-$('samsungSettings').addEventListener('click', () => { $('settings').hidden = false; render(); });
+const rulerState = {
+  mmA: 50,
+  mmB: 10,
+  dragging: null
+};
+
+function getNativeScreenMetrics() {
+  const m = window.__nativeScreenMetrics;
+  if (m && Number(m.pointsPerMM) > 1) return m;
+  return { model: 'Web', ppi: 460, scale: window.devicePixelRatio || 3, nativeScale: window.devicePixelRatio || 3, pointsPerMM: 460 / 3 / 25.4 };
+}
+
+function getRulerPxPerMM() {
+  const base = getNativeScreenMetrics().pointsPerMM;
+  const cal = Number(state.settings.rulerCalibration) || 1;
+  return base * Math.max(0.85, Math.min(1.15, cal));
+}
+
+function getRulerOriginY() {
+  if (state.settings.rulerTopEdge) return 0;
+  const topInset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0;
+  return Math.max(58, topInset + 16);
+}
+
+function formatRulerNumber(value, digits) {
+  return Number(value).toFixed(digits).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+}
+
+function currentRulerMeasuredMM() {
+  return state.settings.rulerDual ? Math.abs(rulerState.mmA - rulerState.mmB) : Math.max(0, rulerState.mmA);
+}
+
+function renderRuler() {
+  const page = $('rulerPage');
+  if (page.hidden) return;
+  const dark = page.classList.contains('samsung-dark-ruler');
+  const side = state.settings.rulerSide || 'left';
+  const dual = !!state.settings.rulerDual;
+  const topEdge = !!state.settings.rulerTopEdge;
+  page.classList.toggle('side-right', side === 'right');
+  page.classList.toggle('side-both', side === 'both');
+
+  const width = page.clientWidth || window.innerWidth;
+  const height = page.clientHeight || window.innerHeight;
+  const pxPerMM = getRulerPxPerMM();
+  const originY = getRulerOriginY();
+  const maxMM = Math.max(10, (height - originY) / pxPerMM);
+
+  rulerState.mmA = Math.max(0, Math.min(maxMM, rulerState.mmA));
+  rulerState.mmB = Math.max(0, Math.min(maxMM, rulerState.mmB));
+
+  const canvas = $('rulerCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const majorColor = dark ? '#eef2f6' : '#1f2328';
+  const midColor = dark ? '#b0b8c4' : '#4a5058';
+  const minorColor = dark ? '#67707c' : '#8a919b';
+
+  const drawMetricSide = onRight => {
+    const totalMM = Math.ceil((height - originY) / pxPerMM);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = onRight ? 'right' : 'left';
+    for (let mm = 0; mm <= totalMM; mm += 1) {
+      const y = originY + mm * pxPerMM;
+      if (y < 0 || y > height) continue;
+      const isCm = mm % 10 === 0;
+      const isHalf = !isCm && mm % 5 === 0;
+      const tickLen = isCm ? 38 : isHalf ? 26 : 15;
+      ctx.beginPath();
+      ctx.strokeStyle = isCm ? majorColor : isHalf ? midColor : minorColor;
+      ctx.lineWidth = isCm ? 1.6 : isHalf ? 1.2 : 0.9;
+      const xStart = onRight ? width : 0;
+      const xEnd = onRight ? width - tickLen : tickLen;
+      ctx.moveTo(xStart, y);
+      ctx.lineTo(xEnd, y);
+      ctx.stroke();
+      if (isCm) {
+        const cm = mm / 10;
+        ctx.fillStyle = majorColor;
+        ctx.font = '600 15px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        const label = cm === 0 ? '0 cm' : String(cm);
+        ctx.fillText(label, onRight ? width - tickLen - 7 : tickLen + 7, y + (cm === 0 && originY < 10 ? 9 : 0));
+      }
+    }
+  };
+
+  const drawImperialRight = () => {
+    const pxPerSixteenth = (25.4 / 16) * pxPerMM;
+    const totalSteps = Math.ceil((height - originY) / pxPerSixteenth);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    for (let step = 0; step <= totalSteps; step += 1) {
+      const y = originY + step * pxPerSixteenth;
+      if (y < 0 || y > height) continue;
+      const isInch = step % 16 === 0;
+      const isHalf = !isInch && step % 8 === 0;
+      const isQuarter = !isInch && !isHalf && step % 4 === 0;
+      const tickLen = isInch ? 34 : isHalf ? 24 : isQuarter ? 18 : 11;
+      ctx.beginPath();
+      ctx.strokeStyle = isInch ? majorColor : isHalf ? midColor : minorColor;
+      ctx.lineWidth = isInch ? 1.5 : isHalf ? 1.15 : 0.85;
+      ctx.moveTo(width, y);
+      ctx.lineTo(width - tickLen, y);
+      ctx.stroke();
+      if (isInch) {
+        const inch = step / 16;
+        ctx.fillStyle = midColor;
+        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillText(inch === 0 ? '0 in' : `${inch}"`, width - tickLen - 6, y + (inch === 0 && originY < 10 ? 9 : 0));
+      }
+    }
+  };
+
+  if (side === 'right') {
+    drawMetricSide(true);
+  } else if (side === 'both') {
+    drawMetricSide(false);
+    drawImperialRight();
+  } else {
+    drawMetricSide(false);
+  }
+
+  const zeroLine = $('rulerZeroLine');
+  zeroLine.style.top = `${originY}px`;
+  zeroLine.hidden = topEdge;
+
+  const yA = originY + rulerState.mmA * pxPerMM;
+  const yB = originY + rulerState.mmB * pxPerMM;
+  $('rulerCursorA').style.top = `${yA}px`;
+  $('rulerCursorB').hidden = !dual;
+  if (dual) $('rulerCursorB').style.top = `${yB}px`;
+
+  const band = $('rulerRangeBand');
+  band.hidden = false;
+  const topY = dual ? Math.min(yA, yB) : originY;
+  const bottomY = dual ? Math.max(yA, yB) : yA;
+  band.style.top = `${topY}px`;
+  band.style.height = `${Math.max(0, bottomY - topY)}px`;
+
+  const measuredMM = currentRulerMeasuredMM();
+  const measuredCM = measuredMM / 10;
+  const measuredIN = measuredMM / 25.4;
+  $('rulerCmValue').textContent = `${measuredCM.toFixed(2)} cm`;
+  $('rulerSubValue').textContent = `${measuredMM.toFixed(1)} mm · ${measuredIN.toFixed(2)} in`;
+
+  const metrics = getNativeScreenMetrics();
+  const cal = Number(state.settings.rulerCalibration) || 1;
+  $('rulerSpecBadge').textContent = Math.abs(cal - 1) < 0.001
+    ? `${Math.round(metrics.ppi)} PPI · 国际 1:1`
+    : `已校准 ×${cal.toFixed(3)}`;
+  $('rulerSideToggle').textContent = { left: '左侧 cm', right: '右侧 cm', both: '左 cm / 右 in' }[side] || '左侧 cm';
+  $('rulerModeToggle').textContent = dual ? '双线区间' : '单线测量';
+  $('rulerOriginToggle').textContent = topEdge ? '物理顶边 0' : '避让顶部 0';
+}
+
+function openRuler() {
+  if (voiceState.active || voiceState.starting) stopVoiceInput(false);
+  $('rulerPage').hidden = false;
+  $('rulerPage').classList.toggle('samsung-dark-ruler', isSamsungTheme() && (state.settings.theme === 'samsung-dark' || !!appearance?.matches));
+  requestAnimationFrame(renderRuler);
+}
+
+function openRulerCalibration() {
+  closeSheet();
+  const sheet = $('sheet');
+  $('overlay').hidden = false;
+  sheet.hidden = false;
+  const title = document.createElement('div');
+  title.className = 'sheet-title';
+  title.textContent = '国际标准尺子校准';
+  sheet.append(title);
+
+  const box = document.createElement('div');
+  box.className = 'ruler-calib-box';
+  const desc = document.createElement('div');
+  desc.className = 'ruler-calib-meta';
+  desc.textContent = '把标准银行卡或身份证的窄边（国际 ISO 标准 53.98 mm）横贴在下方色块上对比：';
+  const preview = document.createElement('div');
+  preview.className = 'ruler-calib-preview';
+  preview.textContent = '标准卡片宽 53.98 mm';
+  const slider = document.createElement('input');
+  slider.className = 'ruler-calib-slider';
+  slider.type = 'range';
+  slider.min = '0.90';
+  slider.max = '1.10';
+  slider.step = '0.002';
+  slider.value = String(Number(state.settings.rulerCalibration) || 1);
+  const meta = document.createElement('div');
+  meta.className = 'ruler-calib-meta';
+
+  const base = getNativeScreenMetrics().pointsPerMM;
+  const updatePreview = () => {
+    const val = Number(slider.value) || 1;
+    const widthPx = 53.98 * base * val;
+    preview.style.width = `${widthPx.toFixed(1)}px`;
+    meta.textContent = `当前比例 ×${val.toFixed(3)}（1 cm = ${(10 * base * val).toFixed(2)} pt）`;
+  };
+  slider.addEventListener('input', updatePreview);
+  updatePreview();
+
+  box.append(desc, preview, slider, meta);
+  sheet.append(box);
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.textContent = '保存校准';
+  saveBtn.addEventListener('click', () => {
+    state.settings.rulerCalibration = Number(slider.value) || 1;
+    persist();
+    closeSheet();
+    renderRuler();
+    toast('尺子校准已保存');
+  });
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.textContent = '恢复出厂 1:1 国际标准';
+  resetBtn.addEventListener('click', () => {
+    state.settings.rulerCalibration = 1;
+    persist();
+    closeSheet();
+    renderRuler();
+    toast('已恢复 1:1 国际标准');
+  });
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'cancel';
+  cancelBtn.textContent = '取消';
+  cancelBtn.addEventListener('click', closeSheet);
+  sheet.append(saveBtn, resetBtn, cancelBtn);
+}
+
+function updateRulerFromClientY(clientY) {
+  const rect = $('rulerPage').getBoundingClientRect();
+  const y = clientY - rect.top;
+  const originY = getRulerOriginY();
+  const pxPerMM = getRulerPxPerMM();
+  const maxMM = Math.max(10, (rect.height - originY) / pxPerMM);
+  const mm = Math.max(0, Math.min(maxMM, (y - originY) / pxPerMM));
+  if (rulerState.dragging === 'b') rulerState.mmB = mm;
+  else rulerState.mmA = mm;
+  renderRuler();
+}
+
+$('rulerPage').addEventListener('pointerdown', event => {
+  if (event.target.closest('.ruler-hud')) return;
+  const cursorEl = event.target.closest('[data-cursor]');
+  if (cursorEl) {
+    rulerState.dragging = cursorEl.dataset.cursor;
+  } else if (state.settings.rulerDual) {
+    const rect = $('rulerPage').getBoundingClientRect();
+    const mm = (event.clientY - rect.top - getRulerOriginY()) / getRulerPxPerMM();
+    rulerState.dragging = Math.abs(mm - rulerState.mmB) < Math.abs(mm - rulerState.mmA) ? 'b' : 'a';
+  } else {
+    rulerState.dragging = 'a';
+  }
+  $('rulerPage').setPointerCapture?.(event.pointerId);
+  updateRulerFromClientY(event.clientY);
+});
+$('rulerPage').addEventListener('pointermove', event => {
+  if (!rulerState.dragging) return;
+  updateRulerFromClientY(event.clientY);
+});
+for (const name of ['pointerup', 'pointercancel']) {
+  $('rulerPage').addEventListener(name, () => { rulerState.dragging = null; });
+}
+
+$('samsungRuler').addEventListener('click', openRuler);
+$('rulerBack').addEventListener('click', () => { $('rulerPage').hidden = true; });
+$('rulerCopyMm').addEventListener('click', () => copyText(`${formatRulerNumber(currentRulerMeasuredMM(), 1)}`));
+$('rulerCopyCm').addEventListener('click', () => copyText(`${formatRulerNumber(currentRulerMeasuredMM() / 10, 2)}`));
+$('rulerInsertCalc').addEventListener('click', () => {
+  const cmStr = formatRulerNumber(currentRulerMeasuredMM() / 10, 2);
+  $('rulerPage').hidden = true;
+  pasteIntoSamsungInput(cmStr, false);
+  toast(`已带入 ${cmStr} cm`);
+});
+$('rulerSideToggle').addEventListener('click', () => {
+  const order = ['left', 'right', 'both'];
+  const idx = order.indexOf(state.settings.rulerSide || 'left');
+  state.settings.rulerSide = order[(idx + 1) % order.length];
+  persist();
+  renderRuler();
+});
+$('rulerModeToggle').addEventListener('click', () => {
+  state.settings.rulerDual = !state.settings.rulerDual;
+  if (state.settings.rulerDual && Math.abs(rulerState.mmA - rulerState.mmB) < 5) {
+    rulerState.mmB = Math.max(0, rulerState.mmA - 30);
+  }
+  persist();
+  renderRuler();
+});
+$('rulerOriginToggle').addEventListener('click', () => {
+  state.settings.rulerTopEdge = !state.settings.rulerTopEdge;
+  persist();
+  renderRuler();
+});
+$('rulerCalibrateBtn').addEventListener('click', openRulerCalibration);
+window.addEventListener('resize', () => { if (!$('rulerPage').hidden) renderRuler(); });
+
+$('samsungVoiceToggle').addEventListener('click', () => {
+  if (voiceState.active || voiceState.starting) stopVoiceInput(true);
+  else startVoiceInput(state.settings.voiceInputMode === 'hold' ? 'continuous' : state.settings.voiceInputMode);
+});
+$('voiceCommitBtn').addEventListener('click', () => {
+  clearVoiceSilenceTimer();
+  const pending = voiceState.lastPending;
+  if (pending?.valid && pending?.hasOperator) {
+    const expr = pending.expression;
+    voiceState.lastPending = null;
+    voiceState.lastTranscript = '';
+    voiceState.committedInSession = 0;
+    commitVoiceExpression(expr, { keepListening: voiceState.mode === 'continuous', silentReset: true });
+    renderVoiceBar();
+  }
+});
+$('voiceStopBtn').addEventListener('click', () => stopVoiceInput(true));
+$('samsungSettings').addEventListener('click', () => { if (voiceState.active || voiceState.starting) stopVoiceInput(false); $('settings').hidden = false; render(); });
 $('collapseButton').addEventListener('click', () => { collapsed = !collapsed; render(); });
 $('settingsButton').addEventListener('click', () => { $('settings').hidden = false; render(); });
 $('settingsBack').addEventListener('click', () => { $('settings').hidden = true; });
@@ -1538,7 +2599,7 @@ $('soundPage').addEventListener('click', event => {
 $('overlay').addEventListener('click', closeSheet);
 $('archiveButton').addEventListener('click', saveArchive);
 $('clearButton').addEventListener('click', confirmClear);
-for (const [id, name] of [['hapticSetting', 'haptic'], ['groupingSetting', 'grouping'], ['dateSetting', 'date'], ['unitSetting', 'unit']]) {
+for (const [id, name] of [['hapticSetting', 'haptic'], ['groupingSetting', 'grouping'], ['dateSetting', 'date'], ['unitSetting', 'unit'], ['voiceAutoEvalSetting', 'voiceAutoEval'], ['voiceSpeakResultSetting', 'voiceSpeakResult'], ['voiceToolbarMicSetting', 'voiceToolbarMic'], ['historyTapAlsoCopySetting', 'historyTapAlsoCopy']]) {
   $(id).addEventListener('change', event => { state.settings[name] = event.target.checked; persist(); render(); });
 }
 document.querySelectorAll('[data-setting]').forEach(button => button.addEventListener('click', () => {
@@ -1549,6 +2610,10 @@ document.querySelectorAll('[data-setting]').forEach(button => button.addEventLis
   else settingOptions(kind);
 }));
 document.addEventListener('keydown', event => {
+  if (!$('rulerPage').hidden) {
+    if (event.key === 'Escape') { $('rulerPage').hidden = true; }
+    return;
+  }
   if (!$('converter').hidden) {
     if (event.key === 'Escape') { $('converter').hidden = true; return; }
     const key = event.key === 'Backspace' ? 'back' : event.key;
@@ -1619,6 +2684,11 @@ $('entry').addEventListener('click', event => {
 });
 
 appearance?.addEventListener?.('change', () => render());
-document.addEventListener('visibilitychange', () => { if (document.hidden && persistTimer) persist(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (voiceState.active || voiceState.starting) stopVoiceInput(false);
+    if (persistTimer) persist();
+  }
+});
 render();
 if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

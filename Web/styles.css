@@ -1,4 +1,4 @@
-:root{--accent:#44dda2;--dark:#202020;--number:#d5d5d5;--line:#737373;--font-multiplier:1}
+:root{--accent:#44dda2;--dark:#202020;--number:#d5d5d5;--line:#737373;--font-multiplier:1;--safe-top:env(safe-area-inset-top)}
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
@@ -36,7 +36,7 @@ button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .app.samsung,.app.samsung .display{background:#f6f6f6;color:#333}
 .app.samsung .topbar{display:none}
 .app.samsung .samsung-toolbar{height:calc(70px + env(safe-area-inset-top));min-height:calc(70px + env(safe-area-inset-top));padding:calc(10px + env(safe-area-inset-top)) 24px 0;display:flex;justify-content:space-between;align-items:flex-start}
-.samsung-toolbar>div{display:flex;gap:22px}
+.samsung-toolbar>div{display:flex;gap:16px}
 .samsung-toolbar button{width:31px;height:34px;padding:0;background:none;color:#535459;font-size:26px;font-weight:300}
 .samsung-toolbar svg{width:28px;height:28px;fill:none;stroke:#535459;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .samsung-toolbar .history-calculator{display:none}.app.samsung.history-view .history-clock{display:none}.app.samsung.history-view .history-calculator{display:block}
@@ -325,3 +325,79 @@ button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .sheet.color-picker .color-preview{display:block;flex:1;height:46px;border-radius:15px;border:1px solid rgba(100,105,110,.14)}
 .sheet.color-picker .color-details input{flex:0 0 114px;width:114px;height:46px;margin:0;padding:8px 10px;border-radius:13px;text-align:center;font-size:16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .sheet.color-picker button.cancel{height:55px}
+.skey{position:relative}
+.skey.voice-trigger-key::after{content:"";position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:99px;background:var(--theme-accent,#21ba72);opacity:.55;pointer-events:none}
+.skey.voice-trigger-key.is-listening{box-shadow:0 0 0 8px rgba(33,186,114,.28);background:var(--theme-soft,#e5f7ec);color:var(--theme-deep,#078c5b)}
+.app.samsung.samsung-dark .skey.voice-trigger-key::after{opacity:.75}
+.app.samsung.samsung-dark .skey.voice-trigger-key.is-listening{background:#12382b;color:#21ba72}
+.app.samsung .ledger-row{cursor:pointer;transition:background-color .12s ease,opacity .12s ease}
+.app.samsung .ledger-row:active{opacity:.7}
+#samsungVoiceToggle{position:relative;display:inline-flex;align-items:center;justify-content:center}
+#samsungVoiceToggle.active svg{stroke:var(--theme-accent,#21ba72)}
+#samsungVoiceToggle.active::after{content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;background:var(--theme-accent,#21ba72);box-shadow:0 0 0 3px rgba(33,186,114,.24);animation:voicePulse 1.4s ease-out infinite}
+.voice-bar{order:4;margin:0 16px 8px;padding:10px 12px 10px 14px;border-radius:18px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(255,255,255,.88);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(33,186,114,.26);box-shadow:0 6px 20px rgba(0,0,0,.07);color:#222}
+.voice-bar[hidden]{display:none!important}
+.app.samsung.samsung-dark .voice-bar{background:rgba(26,28,30,.92);border-color:rgba(33,186,114,.38);color:#f3f5f7;box-shadow:0 8px 24px rgba(0,0,0,.38)}
+.voice-bar-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.voice-bar-head{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--theme-deep,#078c5b)}
+.app.samsung.samsung-dark .voice-bar-head{color:var(--theme-accent,#21ba72)}
+.voice-count-badge{padding:1px 7px;border-radius:99px;font-size:11px;font-weight:600;background:var(--theme-soft,#e5f7ec);color:var(--theme-deep,#078c5b)}
+.app.samsung.samsung-dark .voice-count-badge{background:rgba(33,186,114,.2);color:#7ef0be}
+.voice-transcript{font-size:13px;line-height:1.3;color:#5b5f66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app.samsung.samsung-dark .voice-transcript{color:#b6bdc5}
+.voice-expr-preview{font-size:14px;font-weight:600;color:var(--theme-deep,#078c5b);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app.samsung.samsung-dark .voice-expr-preview{color:#6de5b0}
+.voice-bar-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.voice-action-btn{height:32px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;white-space:nowrap}
+.voice-action-btn.primary{background:var(--theme-accent,#21ba72);color:#fff}
+.voice-action-btn.secondary{background:var(--theme-soft,#e5f7ec);color:var(--theme-deep,#078c5b)}
+.app.samsung.samsung-dark .voice-action-btn.secondary{background:rgba(33,186,114,.2);color:#8bf3c6}
+.voice-wave{display:inline-flex;align-items:center;gap:2.5px;height:14px}
+.voice-wave i{display:block;width:3px;height:6px;border-radius:99px;background:var(--theme-accent,#21ba72);transition:height .09s ease}
+.voice-wave.idle i:nth-child(1){animation:waveIdle 1.1s ease-in-out infinite}
+.voice-wave.idle i:nth-child(2){animation:waveIdle 1.1s ease-in-out .18s infinite}
+.voice-wave.idle i:nth-child(3){animation:waveIdle 1.1s ease-in-out .36s infinite}
+@keyframes waveIdle{0%,100%{height:4px}50%{height:13px}}
+@keyframes voicePulse{0%{box-shadow:0 0 0 0 rgba(33,186,114,.55)}100%{box-shadow:0 0 0 7px rgba(33,186,114,0)}}
+.ruler-page{position:fixed;inset:0;z-index:40;background:var(--theme-canvas,#f6f6f6);color:#1f2328;overflow:hidden;touch-action:none}
+.ruler-page[hidden]{display:none!important}
+.ruler-page.samsung-dark-ruler{background:#090b0d;color:#f2f4f7}
+.ruler-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.ruler-zero-line{position:absolute;left:0;right:0;height:1px;border-top:1.5px dashed rgba(33,186,114,.55);pointer-events:none;z-index:2}
+.ruler-zero-line span{position:absolute;right:14px;top:-18px;font-size:11px;font-weight:600;color:var(--theme-deep,#078c5b);background:rgba(255,255,255,.78);padding:1px 6px;border-radius:99px}
+.ruler-page.samsung-dark-ruler .ruler-zero-line span{color:#6de5b0;background:rgba(20,24,28,.82)}
+.ruler-range-band{position:absolute;left:0;right:0;background:rgba(33,186,114,.11);pointer-events:none;z-index:1}
+.ruler-cursor{position:absolute;left:0;right:0;height:44px;transform:translateY(-22px);z-index:4;touch-action:none;cursor:ns-resize}
+.ruler-cursor[hidden]{display:none!important}
+.ruler-cursor-line{position:absolute;left:0;right:0;top:22px;height:2px;background:var(--theme-accent,#21ba72);box-shadow:0 0 8px rgba(33,186,114,.45)}
+.ruler-cursor.secondary .ruler-cursor-line{background:#f59e0b;box-shadow:0 0 8px rgba(245,158,11,.45)}
+.ruler-cursor-handle{position:absolute;right:18px;top:5px;width:44px;height:34px;border-radius:99px;background:var(--theme-accent,#21ba72);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.22)}
+.ruler-cursor.secondary .ruler-cursor-handle{background:#f59e0b}
+.ruler-page.side-right .ruler-cursor-handle{right:auto;left:18px}
+.ruler-hud{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;left:86px;z-index:5;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.ruler-page.side-right .ruler-hud{left:14px;right:86px}
+.ruler-page.side-both .ruler-hud{left:78px;right:78px}
+.ruler-hud-top{display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:auto}
+.ruler-pill-btn{height:34px;padding:0 14px;border-radius:99px;background:rgba(255,255,255,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#1d2129;font-size:15px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.ruler-page.samsung-dark-ruler .ruler-pill-btn{background:rgba(28,31,36,.88);color:#f2f4f7;border:1px solid rgba(255,255,255,.1)}
+.ruler-spec-badge{font-size:11px;font-weight:600;padding:4px 9px;border-radius:99px;background:rgba(33,186,114,.15);color:var(--theme-deep,#078c5b);white-space:nowrap}
+.ruler-page.samsung-dark-ruler .ruler-spec-badge{background:rgba(33,186,114,.22);color:#7ef0be}
+.ruler-readout-card{pointer-events:auto;padding:14px 14px 12px;border-radius:20px;background:rgba(255,255,255,.86);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(0,0,0,.06);box-shadow:0 8px 26px rgba(0,0,0,.08);text-align:center}
+.ruler-page.samsung-dark-ruler .ruler-readout-card{background:rgba(24,27,31,.88);border-color:rgba(255,255,255,.1);box-shadow:0 8px 28px rgba(0,0,0,.42)}
+.ruler-cm-value{font-size:32px;font-weight:700;letter-spacing:-.5px;font-variant-numeric:tabular-nums;color:var(--theme-deep,#078c5b)}
+.ruler-page.samsung-dark-ruler .ruler-cm-value{color:#5de8ad}
+.ruler-sub-value{margin-top:3px;font-size:13px;font-variant-numeric:tabular-nums;color:#5b6068}
+.ruler-page.samsung-dark-ruler .ruler-sub-value{color:#aab2bc}
+.ruler-quick-actions{margin-top:11px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.ruler-quick-actions button{height:30px;padding:0 10px;border-radius:99px;font-size:12px;font-weight:600;background:rgba(0,0,0,.06);color:#2c3038}
+.ruler-page.samsung-dark-ruler .ruler-quick-actions button{background:rgba(255,255,255,.1);color:#e7ecf2}
+.ruler-quick-actions button.accent{background:var(--theme-accent,#21ba72);color:#fff}
+.ruler-controls{pointer-events:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.ruler-ctrl-btn{height:34px;border-radius:12px;font-size:12px;font-weight:600;background:rgba(255,255,255,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#2d3138;border:1px solid rgba(0,0,0,.06)}
+.ruler-page.samsung-dark-ruler .ruler-ctrl-btn{background:rgba(28,31,36,.84);color:#e4e9ef;border-color:rgba(255,255,255,.09)}
+.ruler-tip{margin:0;font-size:11px;line-height:1.4;color:#7a808a;text-align:center}
+.ruler-page.samsung-dark-ruler .ruler-tip{color:#8c95a1}
+.ruler-calib-box{padding:6px 4px 10px;display:flex;flex-direction:column;gap:10px}
+.ruler-calib-preview{position:relative;height:66px;border-radius:12px;background:var(--theme-soft,#e5f7ec);border:1.5px solid var(--theme-accent,#21ba72);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:var(--theme-deep,#078c5b);margin:0 auto}
+.ruler-calib-slider{width:100%;accent-color:var(--theme-accent,#21ba72)}
+.ruler-calib-meta{font-size:12px;color:#6d737c;text-align:center}
