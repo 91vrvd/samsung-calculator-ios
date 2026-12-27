@@ -14,9 +14,19 @@ Offline iPhone tape-style calculator with zero ads, zero accounts, and local-onl
 
 > Disclaimer: Independent personal project, not affiliated with Samsung Electronics.
 
+## Download
+
+**Latest: `v1.2.0` · iOS (Unsigned IPA)**
+
+- [Download SamsungCalculator-1.2.0-iOS.ipa](https://github.com/91vrvd/samsung-calculator-ios/releases/download/v1.2.0/SamsungCalculator-1.2.0-iOS.ipa) · [Latest Release](https://github.com/91vrvd/samsung-calculator-ios/releases/latest)
+- Requirements: iPhone, **iOS 16.0+**.
+- Sideloading: Unsigned IPA for SideStore / AltStore / TrollStore / Sideloadly / ESign. Free Apple ID signatures expire every 7 days — install over the existing app to keep local history.
+
 ## Features at a Glance
 
-An ad-free, account-free, local-only tape-style iPhone calculator bringing together: **running calculation history** (exact decimals, direct negative input, and iPhone-style percentages), **frosted-glass row actions** (notes, subtotals, totals, copy result/line, tap history to continue calculating), **per-row translucent color highlights & emoji/image-sampled badges** persisted with history, **Mandarin voice key readout**, **built-in unit conversion**, **adaptive light/dark glass UI**, and local web preview plus Xcode / SideStore IPA packaging.
+An ad-free, account-free, local-only tape-style iPhone calculator bringing together: **running calculation history** (exact decimals, direct negative input, and iPhone-style percentages), **continuous Chinese voice calculation**, **frosted-glass row actions** (notes, subtotals, totals, copy result/line, customizable tap-to-paste & continue calculating), **per-row translucent color highlights & emoji/image-sampled badges** persisted with history, **Mandarin voice key readout**, **1:1 metric ruler**, **built-in unit conversion**, **adaptive light/dark glass UI**, and local web preview plus Xcode / SideStore IPA packaging.
+
+**v1.2.0 Release**: First downloadable unsigned IPA featuring continuous Chinese voice calculation, customizable history tap paste, and a 1:1 metric ruler.
 
 ## Highlights
 
