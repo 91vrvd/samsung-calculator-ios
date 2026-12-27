@@ -14,6 +14,10 @@ Offline iPhone tape-style calculator with zero ads, zero accounts, and local-onl
 
 > Disclaimer: Independent personal project, not affiliated with Samsung Electronics.
 
+## Features at a Glance
+
+An ad-free, account-free, local-only tape-style iPhone calculator bringing together: **running calculation history** (exact decimals, direct negative input, and iPhone-style percentages), **frosted-glass row actions** (notes, subtotals, totals, copy result/line, tap history to continue calculating), **per-row translucent color highlights & emoji/image-sampled badges** persisted with history, **Mandarin voice key readout**, **built-in unit conversion**, **adaptive light/dark glass UI**, and local web preview plus Xcode / SideStore IPA packaging.
+
 ## Highlights
 
 - **Tape-style arithmetic**: Running history above the keypad with exact decimals, direct negative input, and familiar percentage behavior.
