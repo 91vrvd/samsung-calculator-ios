@@ -24,7 +24,7 @@ Offline iPhone tape-style calculator with zero ads, zero accounts, and local-onl
 
 ## Features at a Glance
 
-An ad-free, account-free, local-only tape-style iPhone calculator bringing together: **running calculation history** (exact decimals, direct negative input, and iPhone-style percentages), **continuous Chinese voice calculation**, **frosted-glass row actions** (notes, subtotals, totals, copy result/line, customizable tap-to-paste & continue calculating), **per-row translucent color highlights & emoji/image-sampled badges** persisted with history, **Mandarin voice key readout**, **1:1 metric ruler**, **built-in unit conversion**, **adaptive light/dark glass UI**, and local web preview plus Xcode / SideStore IPA packaging.
+An ad-free, account-free, local-only tape-style iPhone calculator with running calculation history (exact decimals, direct negative input, and iPhone-style percentages), continuous Chinese voice calculation, frosted-glass row actions (notes, subtotals, totals, copy result/line, customizable tap-to-paste & continue calculating), per-row translucent color highlights and emoji/image-sampled badges persisted with history, Mandarin voice key readout, a 1:1 metric ruler, built-in unit conversion, an adaptive light/dark glass UI, plus local web preview and Xcode / SideStore IPA packaging.
 
 **v1.2.0 Release**: First downloadable unsigned IPA featuring continuous Chinese voice calculation, customizable history tap paste, and a 1:1 metric ruler.
 
